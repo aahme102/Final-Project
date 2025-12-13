@@ -22,6 +22,7 @@ library(rpart.plot)
 library(caret)
 library(leaflet)
 library(naniar)
+library(ggplot2)
 ```
 
 # Step 1: Choose a Civic Problem
@@ -253,60 +254,58 @@ The graph above illustrates a pie chart of buildings that are reported Open vs B
 
 # Step 5: Advanced Analysis
 
+
+
 ```{r}
-# Select relevant columns and convert logicals to factors
-tree_data <- vacant_clean %>%
-  select(
-    is_the_building_currently_vacant_or_occupied,
-    is_building_open_or_boarded,
-    location_of_building_on_the_lot_if_garage_change_type_code_to_bgd,
-    if_the_building_is_open_where_is_the_entry_point,
-    ward,
-    community_area,
-    is_the_building_vacant_due_to_fire,
-    any_people_using_property_homeless_childen_gangs
-  ) %>%
-  mutate(
-    # Convert logicals to factors
-    is_the_building_vacant_due_to_fire = factor(is_the_building_vacant_due_to_fire),
-    any_people_using_property_homeless_childen_gangs = factor(any_people_using_property_homeless_childen_gangs),
-    # Convert target to factor
-    is_the_building_currently_vacant_or_occupied = factor(is_the_building_currently_vacant_or_occupied)
-  ) %>%
-  drop_na()
+# Selecting the variables for cluster
+cluster_data <- vacant_clean %>%
+  select(x_coordinate, y_coordinate, latitude, longitude, ward, police_district, community_area) %>%
+  na.omit()  # Remove any remaining missing values
 ```
 
 ```{r}
+# Scaling the Data
+cluster_data_scaled <- scale(cluster_data)
+```
+
+```{r}
+# Elbow Method
 set.seed(123)
+wss <- sapply(1:10, function(k){
+  kmeans(cluster_data_scaled, centers = k, nstart = 25)$tot.withinss
+})
 
-train_index <- createDataPartition(tree_data$is_the_building_currently_vacant_or_occupied, p = 0.7, list = FALSE)
-train_data <- tree_data[train_index, ]
-test_data  <- tree_data[-train_index, ]
+# Plotting Elbow Method
+plot(1:10, wss, type = "b", pch = 19, frame = FALSE,
+     xlab = "Number of clusters K",
+     ylab = "Total within-clusters sum of squares",
+     main = "Elbow Method for Choosing K")
 ```
 
 ```{r}
-tree_model <- rpart(
-  is_the_building_currently_vacant_or_occupied ~ .,  # use all other columns as predictors
-  data = train_data,
-  method = "class",
-  control = rpart.control(cp = 0.01)  # adjust complexity parameter
-)
+# Running the K-means 
+set.seed(123)
+k <- 4  # Choose number of clusters (adjust based on elbow plot)
+kmeans_result <- kmeans(cluster_data_scaled, centers = k, nstart = 25)
+
+
+vacant_clean$cluster <- kmeans_result$cluster
 ```
 
 ```{r}
-rpart.plot(
-  tree_model,
-  type = 2,     # type of plot
-  extra = 104,  # show probability and number of observations
-  fallen.leaves = TRUE,
-  main = "Decision Tree: Predicting Vacancy Status"
-)
+# Visualizing Clusters
+ggplot(vacant_clean, aes(x = longitude, y = latitude, color = factor(cluster))) +
+  geom_point(alpha = 0.6) +
+  labs(title = "Clustering of Buildings",
+       x = "Longitude", y = "Latitude", color = "Cluster") +
+  theme_minimal()
 ```
 
 ```{r}
-# Predict on test data
-pred <- predict(tree_model, test_data, type = "class")
-
-# Confusion matrix
-confusionMatrix(pred, test_data$is_the_building_currently_vacant_or_occupied)
+vacant_clean %>%
+  group_by(cluster) %>%
+  summarise(count = n(),
+            avg_ward = mean(ward, na.rm = TRUE),
+            avg_x = mean(x_coordinate, na.rm = TRUE),
+            avg_y = mean(y_coordinate, na.rm = TRUE))
 ```
